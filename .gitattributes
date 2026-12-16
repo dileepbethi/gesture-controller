@@ -1,0 +1,3 @@
+web/*.js linguist-detectable=true
+web/*.css linguist-detectable=true
+rust_engine/**/*.rs linguist-detectable=true

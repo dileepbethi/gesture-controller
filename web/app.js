@@ -17,6 +17,7 @@ const mapperList = document.getElementById("mapperList");
 let wasm = null;
 let volume = 60;
 let lastT = performance.now();
+let camStream = null; let handsObj = null; let loopActive = false;
 const HOLD_MS = 350;
 
 const DEFAULT_RIGHT_MAP = {
@@ -217,23 +218,39 @@ voiceBtn.onclick = () => {
   voiceStatus.textContent = "Voice: Listening...";
 };
 
-document.getElementById("startBtn").onclick = async () => {
-  const stream = await navigator.mediaDevices.getUserMedia({
+const startBtn = document.getElementById("startBtn");
+startBtn.onclick = async () => {
+  if (camStream) {
+    loopActive = false;
+    camStream.getTracks().forEach(t => t.stop());
+    camStream = null;
+    video.srcObject = null;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    startBtn.textContent = "Start Camera";
+    fpsPill.textContent = "FPS: --";
+    return;
+  }
+  camStream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
     audio: false
   });
-  video.srcObject = stream;
-  const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
-  hands.setOptions({
-    selfieMode: true,
-    maxNumHands: 2,
-    modelComplexity: 0,
-    minDetectionConfidence: 0.7,
-    minTrackingConfidence: 0.6
-  });
-  hands.onResults(onResults);
+  video.srcObject = camStream;
+  startBtn.textContent = "Stop Camera";
+  if (!handsObj) {
+    handsObj = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    handsObj.setOptions({
+      selfieMode: true,
+      maxNumHands: 2,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.6
+    });
+    handsObj.onResults(onResults);
+  }
+  loopActive = true;
   async function loop() {
-    if (video.readyState >= 2) await hands.send({ image: video });
+    if (!loopActive) return;
+    if (video.readyState >= 2) await handsObj.send({ image: video });
     requestAnimationFrame(loop);
   }
   loop();
