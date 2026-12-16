@@ -27,10 +27,11 @@ def finger_states(landmarks):
     for tip_idx, pip_idx in zip(FINGER_TIPS[1:], FINGER_PIPS[1:]):
         tip_y = landmarks[tip_idx][1]
         pip_y = landmarks[pip_idx][1]
-        states.append(1 if tip_y < pip_y - 0.02 else 0)
+        states.append(1 if tip_y < pip_y - size * 0.1 else 0)
 
     return states
 
 
 def count_open(states):
     return sum(states)
+

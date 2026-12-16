@@ -20,7 +20,6 @@
     "L_INDEX_ONLY":        {"type": "screenshot", "value": null},
     "L_PEACE":             {"type": "hotkey_sequence", "value": [["alt", "tab"]]},
     "L_MIDDLE_RING_PINKY": {"type": "open_explorer", "value": null},
-    "L_RING_PINKY":        {"type": "open_cmd", "value": null},
     "L_PINKY_ONLY":        {"type": "show_desktop", "value": null}
   },
   "right_hand_action_map": {

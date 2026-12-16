@@ -13,12 +13,16 @@ const actionLink = document.getElementById("actionLink");
 const volTxt = document.getElementById("volTxt");
 const volFill = document.getElementById("volFill");
 const mapperList = document.getElementById("mapperList");
+const startBtn = document.getElementById("startBtn");
 
 let wasm = null;
 let volume = 60;
 let lastT = performance.now();
-let camStream = null; let handsObj = null; let loopActive = false;
+let camStream = null, handsObj = null, loopActive = false, session = 0;
+let audioCtx = null;
 const HOLD_MS = 350;
+const GRACE_MS = 200;
+const lastSeen = [{ gid: 0, t: 0 }, { gid: 0, t: 0 }];
 
 const DEFAULT_RIGHT_MAP = {
   1: { label: "R: Thumb", url: "https://www.google.com" },
@@ -29,7 +33,19 @@ const DEFAULT_RIGHT_MAP = {
   6: { label: "R: Pinky", url: "https://discord.com/app" },
 };
 
-let rightMap = JSON.parse(localStorage.getItem("gc_right_map") || "null") || structuredClone(DEFAULT_RIGHT_MAP);
+function isSafeUrl(u) {
+  try { return new URL(u).protocol === "https:"; } catch { return false; }
+}
+
+function loadMap() {
+  const map = structuredClone(DEFAULT_RIGHT_MAP);
+  try {
+    const saved = JSON.parse(localStorage.getItem("gc_right_map") || "{}");
+    for (const id in map) if (isSafeUrl(saved?.[id]?.url)) map[id].url = saved[id].url;
+  } catch {}
+  return map;
+}
+let rightMap = loadMap();
 
 function renderMapper() {
   mapperList.innerHTML = "";
@@ -41,8 +57,10 @@ function renderMapper() {
     const inp = document.createElement("input");
     inp.value = item.url;
     inp.onchange = () => {
-      rightMap[id].url = inp.value.trim();
-      localStorage.setItem("gc_right_map", JSON.stringify(rightMap));
+      const u = inp.value.trim();
+      if (!isSafeUrl(u)) { inp.value = rightMap[id].url; actionTxt.textContent = "Only https:// links"; return; }
+      rightMap[id].url = u;
+      try { localStorage.setItem("gc_right_map", JSON.stringify(rightMap)); } catch {}
     };
     row.append(lbl, inp);
     mapperList.appendChild(row);
@@ -67,12 +85,12 @@ function fingerStates(lms) {
   const size = Math.max(dist(lms[0], lms[9]), 1e-6);
   const thumbOpen = dist(lms[4], lms[17]) > dist(lms[2], lms[17]) * 1.15 && dist(lms[4], lms[5]) > size * 0.42;
   const tips = [8, 12, 16, 20], pips = [6, 10, 14, 18];
-  return [thumbOpen ? 1 : 0, ...tips.map((t, i) => (lms[t].y < lms[pips[i]].y - 0.02 ? 1 : 0))];
+  return [thumbOpen ? 1 : 0, ...tips.map((t, i) => (lms[t].y < lms[pips[i]].y - size * 0.1 ? 1 : 0))];
 }
 
 function playBeep(freq = 520) {
   try {
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const ac = audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
     const osc = ac.createOscillator(), g = ac.createGain();
     g.gain.value = volume / 200;
     osc.frequency.value = freq;
@@ -88,13 +106,13 @@ function setVolume(v) {
 }
 
 function openSafeUrl(label, url) {
-  if (!url) return;
+  if (!isSafeUrl(url)) return;
   actionTxt.textContent = label + " -> " + url.replace("https://", "").split("/")[0];
   actionLink.href = url;
   actionLink.textContent = "Popup blocked? Allow pop-ups or tap here: " + url;
   actionLink.style.display = "block";
-  const w = window.open(url, "_blank");
-  if (w) actionLink.style.display = "none";
+  const w = window.open("", "_blank");
+  if (w) { w.opener = null; w.location.replace(url); actionLink.style.display = "none"; }
 }
 
 function takeSnapshot() {
@@ -123,7 +141,7 @@ function fireLeft(id) {
 function fireRight(id) {
   if (id === 7) {
     gestureTxt.textContent = "Right: All 5 Open";
-    openSafeUrl("All Apps", rightMap[4].url);
+    Object.values(rightMap).forEach(i => openSafeUrl(i.label, i.url));
     return;
   }
   const item = rightMap[id];
@@ -133,7 +151,14 @@ function fireRight(id) {
   }
 }
 
+function hold(hand, gid, now) {
+  if (gid > 0) lastSeen[hand] = { gid, t: now };
+  else if (now - lastSeen[hand].t < GRACE_MS) return 0;
+  return wasm.update_hold(hand, gid, now, HOLD_MS);
+}
+
 function onResults(results) {
+  if (!loopActive) return;
   canvas.width = video.videoWidth || 640;
   canvas.height = video.videoHeight || 480;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -145,7 +170,6 @@ function onResults(results) {
   let left = null, right = null;
   if (results.multiHandLandmarks && results.multiHandedness) {
     results.multiHandLandmarks.forEach((lms, i) => {
-      // With selfieMode: true, MediaPipe returns true anatomical Left / Right
       const label = results.multiHandedness[i].label;
       if (label === "Left") left = lms; else right = lms;
       ctx.fillStyle = label === "Left" ? "#38bdf8" : "#22c55e";
@@ -170,16 +194,16 @@ function onResults(results) {
   if (left) {
     const up = left[4].y < left[2].y ? 1 : 0;
     const gid = wasm.classify_left(...lStates, up);
-    const fired = wasm.update_hold(0, gid, now, HOLD_MS);
+    const fired = hold(0, gid, now);
     if (fired > 0) fireLeft(fired);
-  } else { wasm.update_hold(0, 0, now, HOLD_MS); }
+  } else { hold(0, 0, now); }
 
   if (right) {
     const rStates = fingerStates(right);
     const gid = wasm.classify_right(...rStates);
-    const fired = wasm.update_hold(1, gid, now, HOLD_MS);
+    const fired = hold(1, gid, now);
     if (fired > 0) fireRight(fired);
-  } else { wasm.update_hold(1, 0, now, HOLD_MS); }
+  } else { hold(1, 0, now); }
 }
 
 toggleBtn.onclick = () => {
@@ -190,27 +214,39 @@ toggleBtn.onclick = () => {
   modePill.style.color = next ? "#4ade80" : "#f87171";
 };
 
-// Voice Commands (Web Speech API)
-let rec = null;
+// Voice Commands with isFinal + 1.5s cooldown (no duplicate 3-tab opens)
+let rec = null, lastVoiceAt = 0;
 voiceBtn.onclick = () => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { voiceStatus.textContent = "Voice: Unsupported"; return; }
   if (rec) { rec.stop(); rec = null; voiceBtn.classList.remove("voice-on"); voiceStatus.textContent = "Voice: Off"; return; }
   rec = new SR();
-  rec.continuous = true; rec.lang = "en-US";
+  rec.continuous = true; rec.interimResults = false; rec.lang = "en-US";
   rec.onresult = (e) => {
-    const cmd = e.results[e.results.length - 1][0].transcript.toLowerCase();
-    voiceStatus.textContent = 'Voice: "' + cmd.trim() + '"';
+    const res = e.results[e.results.length - 1];
+    if (!res.isFinal) return;
+    const now = Date.now();
+    if (now - lastVoiceAt < 1500) return;
+    lastVoiceAt = now;
+
+    const cmd = res[0].transcript.toLowerCase().trim();
+    voiceStatus.textContent = 'Voice: "' + cmd + '"';
     if (cmd.includes("switch on") || cmd.includes("turn on")) { wasm?.set_mode(1); }
     else if (cmd.includes("switch off") || cmd.includes("turn off")) { wasm?.set_mode(0); }
+    else if (wasm?.get_mode() !== 1) { return; }
     else if (cmd.includes("volume up")) { fireLeft(1); }
     else if (cmd.includes("volume down")) { fireLeft(2); }
     else if (cmd.includes("snapshot") || cmd.includes("photo")) { takeSnapshot(); }
-    else if (cmd.includes("youtube")) { openSafeUrl("YouTube", "https://www.youtube.com"); }
-    else if (cmd.includes("whatsapp")) { openSafeUrl("WhatsApp", "https://web.whatsapp.com"); }
-    else if (cmd.includes("spotify")) { openSafeUrl("Spotify", "https://open.spotify.com"); }
-    else if (cmd.includes("google")) { openSafeUrl("Google", "https://www.google.com"); }
-    else if (cmd.includes("discord")) { openSafeUrl("Discord", "https://discord.com/app"); }
+    else if (cmd.includes("open youtube")) { openSafeUrl("YouTube", rightMap[4].url); }
+    else if (cmd.includes("open whatsapp")) { openSafeUrl("WhatsApp", rightMap[3].url); }
+    else if (cmd.includes("open spotify")) { openSafeUrl("Spotify", rightMap[5].url); }
+    else if (cmd.includes("open google")) { openSafeUrl("Google", rightMap[1].url); }
+    else if (cmd.includes("open discord")) { openSafeUrl("Discord", rightMap[6].url); }
+  };
+  rec.onerror = (e) => {
+    if (["not-allowed", "service-not-allowed", "audio-capture"].includes(e.error)) {
+      rec = null; voiceBtn.classList.remove("voice-on"); voiceStatus.textContent = "Voice: " + e.error;
+    }
   };
   rec.onend = () => { if (rec) rec.start(); };
   rec.start();
@@ -218,42 +254,60 @@ voiceBtn.onclick = () => {
   voiceStatus.textContent = "Voice: Listening...";
 };
 
-const startBtn = document.getElementById("startBtn");
+function stopCamera() {
+  session++;
+  loopActive = false;
+  camStream?.getTracks().forEach(t => t.stop());
+  camStream = null;
+  video.srcObject = null;
+  wasm?.set_mode(0);
+  modePill.textContent = "MODE: OFF";
+  modePill.style.color = "#f87171";
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  startBtn.textContent = "Start Camera";
+  fpsPill.textContent = "FPS: --";
+}
+
 startBtn.onclick = async () => {
-  if (camStream) {
-    loopActive = false;
-    camStream.getTracks().forEach(t => t.stop());
-    camStream = null;
-    video.srcObject = null;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    startBtn.textContent = "Start Camera";
-    fpsPill.textContent = "FPS: --";
-    return;
-  }
-  camStream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-    audio: false
-  });
-  video.srcObject = camStream;
-  startBtn.textContent = "Stop Camera";
-  if (!handsObj) {
-    handsObj = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
-    handsObj.setOptions({
-      selfieMode: true,
-      maxNumHands: 2,
-      modelComplexity: 0,
-      minDetectionConfidence: 0.7,
-      minTrackingConfidence: 0.6
+  if (camStream) return stopCamera();
+  startBtn.disabled = true;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
     });
-    handsObj.onResults(onResults);
+    video.srcObject = camStream;
+    startBtn.textContent = "Stop Camera";
+    if (!handsObj) {
+      handsObj = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
+      handsObj.setOptions({
+        selfieMode: true,
+        maxNumHands: 2,
+        modelComplexity: 0,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.6
+      });
+      handsObj.onResults(onResults);
+    }
+    loopActive = true;
+    const mine = ++session;
+    async function loop() {
+      if (mine !== session) return;
+      try {
+        if (video.readyState >= 2) await handsObj.send({ image: video });
+      } catch (e) {
+        actionTxt.textContent = "Tracking error: " + e.message;
+        return stopCamera();
+      }
+      requestAnimationFrame(loop);
+    }
+    loop();
+  } catch (e) {
+    stopCamera();
+    actionTxt.textContent = "Camera error: " + e.name;
+  } finally {
+    startBtn.disabled = false;
   }
-  loopActive = true;
-  async function loop() {
-    if (!loopActive) return;
-    if (video.readyState >= 2) await handsObj.send({ image: video });
-    requestAnimationFrame(loop);
-  }
-  loop();
 };
 
 renderMapper();

@@ -1,4 +1,4 @@
-﻿"""
+"""
 Module 6 - Gesture Recognition Module (hold-to-confirm version)
 """
 from __future__ import annotations
@@ -72,18 +72,22 @@ class HoldTracker:
         self._candidate = None
         self._since = None
         self._fired = False
+        self._seen = 0.0
 
     def update(self, candidate_name, hand_label, confidence=0.9) -> Recognition | None:
         now = time.time()
 
         if candidate_name is None:
-            self.reset()
+            if now - self._seen >= 0.2:
+                self.reset()
             return None
+        self._seen = now
 
         if candidate_name != self._candidate:
             self._candidate = candidate_name
             self._since = now
             self._fired = False
+        self._seen = 0.0
             return None
 
         if self._fired:
@@ -108,6 +112,7 @@ class HoldTracker:
         self._candidate = None
         self._since = None
         self._fired = False
+        self._seen = 0.0
 
 
 class RotationTracker:

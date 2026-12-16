@@ -7,6 +7,7 @@ no-ops (logged) so the rest of the app can still be developed/tested.
 """
 import os
 import platform
+import shutil
 import subprocess
 import webbrowser
 from datetime import datetime
@@ -43,8 +44,7 @@ class WindowsAutomation:
             return
         try:
             os.startfile(target)
-        except (OSError, FileNotFoundError):
-            subprocess.Popen(target, shell=True)
+        except OSError:`n            subprocess.Popen([shutil.which(target) or target])
 
     def close_active_window(self):
         self.press_hotkey(["alt", "f4"])
@@ -134,4 +134,7 @@ class WindowsAutomation:
         os.startfile(path)
 
     def open_url(self, url: str):
+        if not url.lower().startswith("https://"):
+            Logger.error(f"Blocked non-https URL: {url}")
+            return
         webbrowser.open(url)

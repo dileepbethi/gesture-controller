@@ -1,4 +1,4 @@
-﻿"""
+"""
 Module 10 - GUI Module
 Contains: live camera preview, FPS counter, current gesture, current action,
 settings panel, theme, logs panel.
@@ -67,10 +67,17 @@ class CaptureThread(QThread):
         rotation = RotationTracker(self.settings)
 
         prev_t = time.time()
+        failed = 0
         while self._running:
             frame = cam.read()
             if frame is None:
+                failed += 1
+                if failed > 100:
+                    self.error_occurred.emit("Camera disconnected")
+                    break
+                self.msleep(30)
                 continue
+            failed = 0
 
             bgr, rgb = preprocess(
                 frame,
@@ -118,16 +125,7 @@ class CaptureThread(QThread):
         action per frame; each hand's gesture just needs its own hold."""
         # --- left hand: static gestures + rotation ---
         if left_hand is not None:
-            if False:
-                left_hold.reset()
-                direction = rotation.update(left_hand.landmarks)
-                if direction:
-                    name = "L_ROTATE_CW" if direction == "CW" else "L_ROTATE_CCW"
-                    self._fire(name, "Left", 0.8)
-                    return True
-                return False
-            else:
-                rotation.reset()
+            rotation.reset()
                 size = _hand_size(left_hand.landmarks)
                 candidate = resolve_left_candidate(
                     left_states, left_hand.landmarks, size, self.settings

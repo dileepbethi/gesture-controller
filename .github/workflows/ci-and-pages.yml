@@ -20,7 +20,7 @@ jobs:
           python-version: '3.11'
       - run: python -m unittest discover -s tests -t . -v
 
-  deploy-pages:
+  build-and-deploy-pages:
     needs: test-python
     runs-on: ubuntu-latest
     environment:
@@ -28,6 +28,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo build --manifest-path rust_engine/Cargo.toml --target wasm32-unknown-unknown --release
+      - run: cp rust_engine/target/wasm32-unknown-unknown/release/gesture_engine.wasm web/gesture_engine.wasm
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

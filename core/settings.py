@@ -1,4 +1,4 @@
-﻿"""
+"""
 Module 11 - Settings Module
 Loads and persists: camera index, sensitivity, confidence threshold,
 assigned actions, theme, hotkeys.
@@ -6,10 +6,11 @@ assigned actions, theme, hotkeys.
 import json
 import os
 import copy
+import sys
 from core.logger import Logger
 
 _DEFAULT_CONFIG_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "config.json"
+    getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "config.json"
 )
 
 
