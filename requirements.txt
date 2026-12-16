@@ -1,0 +1,10 @@
+opencv-python==4.10.0.84
+mediapipe==0.10.30
+numpy==1.26.4
+PyQt6==6.7.1
+pyautogui==0.9.54
+keyboard==0.13.5
+mouse==0.7.1
+pywin32==306; platform_system=="Windows"
+mss==9.0.1
+pyinstaller==6.10.0
