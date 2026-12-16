@@ -7,3 +7,5 @@ dist/
 build/
 *.spec
 .DS_Store
+
+rust_engine/target/

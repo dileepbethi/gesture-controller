@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f1117" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>Gesture Controller (Rust + Wasm)</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #0f1117; --card: #181b24; --border: #262b38;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #6366f1;
+      --green: #22c55e; --red: #ef4444; --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      padding: 12px; min-height: 100vh;
+    }
+    header {
+      max-width: 1120px; margin: 0 auto 12px;
+      display: flex; flex-wrap: wrap; gap: 8px;
+      align-items: center; justify-content: space-between;
+    }
+    h1 { font-size: clamp(1.05rem, 2.5vw, 1.35rem); font-weight: 700; }
+    .badge {
+      font-size: 0.75rem; padding: 4px 10px; border-radius: 999px;
+      background: #1e293b; color: #a5b4fc; border: 1px solid #334155;
+    }
+    .grid {
+      max-width: 1120px; margin: 0 auto;
+      display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px;
+    }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px;
+    }
+    .cam-wrap {
+      position: relative; width: 100%; aspect-ratio: 4/3;
+      background: #000; border-radius: 10px; overflow: hidden;
+    }
+    video, canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; transform: scaleX(-1);
+    }
+    .hud {
+      position: absolute; top: 8px; left: 8px; right: 8px;
+      display: flex; justify-content: space-between; gap: 6px;
+      pointer-events: none; flex-wrap: wrap;
+    }
+    .pill {
+      background: rgba(15,17,23,0.82); backdrop-filter: blur(6px);
+      padding: 5px 10px; border-radius: 8px; font-size: 0.8rem; font-weight: 600;
+    }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+    }
+    button {
+      flex: 1 1 120px; padding: 11px 14px; border: none; border-radius: 10px;
+      font-weight: 600; font-size: 0.92rem; cursor: pointer;
+      background: var(--accent); color: #fff;
+    }
+    button.secondary { background: #272c3a; color: var(--text); }
+    button.on { background: var(--green); color: #052e16; }
+    button.off { background: var(--red); color: #fff; }
+    .stat-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 0.9rem;
+    }
+    .vol-bar {
+      width: 100%; height: 8px; background: #272c3a; border-radius: 999px;
+      overflow: hidden; margin-top: 6px;
+    }
+    .vol-fill { height: 100%; background: var(--green); width: 60%; transition: width 0.15s; }
+    .guide-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px;
+      font-size: 0.8rem; line-height: 1.5;
+    }
+    @media (max-width: 480px) { .guide-grid { grid-template-columns: 1fr; } }
+    .guide-box { background: #12151d; padding: 10px; border-radius: 10px; }
+    .guide-box h3 { font-size: 0.82rem; color: #a5b4fc; margin-bottom: 4px; }
+    #actionLink {
+      display: none; margin-top: 8px; padding: 10px; border-radius: 8px;
+      background: #1e293b; color: #38bdf8; text-align: center;
+      text-decoration: none; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Gesture Controller</h1>
+    <span class="badge" id="wasmStatus">Loading Rust Wasm...</span>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <div class="cam-wrap">
+        <video id="video" playsinline muted autoplay></video>
+        <canvas id="canvas"></canvas>
+        <div class="hud">
+          <span class="pill" id="modePill">MODE: OFF</span>
+          <span class="pill" id="fpsPill">FPS: --</span>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="startBtn">Start Camera</button>
+        <button id="toggleBtn" class="secondary">Switch ON / OFF</button>
+      </div>
+      <a id="actionLink" target="_blank" rel="noopener">Open Triggered Link</a>
+    </section>
+
+    <aside class="card">
+      <div class="stat-row"><span>Detected Gesture</span><strong id="gestureTxt">--</strong></div>
+      <div class="stat-row"><span>Last Action</span><strong id="actionTxt">--</strong></div>
+      <div class="stat-row" style="display:block;">
+        <div style="display:flex;justify-content:space-between;">
+          <span>Web Volume</span><strong id="volTxt">60%</strong>
+        </div>
+        <div class="vol-bar"><div class="vol-fill" id="volFill"></div></div>
+      </div>
+
+      <div class="guide-grid">
+        <div class="guide-box">
+          <h3>LEFT (Controls)</h3>
+          Palm (5): ON / OFF<br>
+          Thumb Up/Dn: Vol +/-<br>
+          Index: Snapshot PNG<br>
+          Peace (2): Beep / Ping<br>
+          Pinky: Reset Vol
+        </div>
+        <div class="guide-box">
+          <h3>RIGHT (Web Apps)</h3>
+          Thumb: Google<br>
+          Index: WhatsApp Web<br>
+          Middle: YouTube<br>
+          Ring+Pinky: Spotify<br>
+          Pinky: Discord
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const modePill = document.getElementById("modePill");
+    const fpsPill = document.getElementById("fpsPill");
+    const gestureTxt = document.getElementById("gestureTxt");
+    const actionTxt = document.getElementById("actionTxt");
+    const wasmStatus = document.getElementById("wasmStatus");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const actionLink = document.getElementById("actionLink");
+    const volTxt = document.getElementById("volTxt");
+    const volFill = document.getElementById("volFill");
+
+    let wasm = null;
+    let volume = 60;
+    let lastT = performance.now();
+    const HOLD_MS = 350;
+
+    async function loadWasm() {
+      try {
+        const res = await fetch("./gesture_engine.wasm");
+        const bytes = await res.arrayBuffer();
+        const { instance } = await WebAssembly.instantiate(bytes);
+        wasm = instance.exports;
+        wasm.reset_engine();
+        wasmStatus.textContent = "Rust + Wasm Ready";
+      } catch (e) {
+        wasmStatus.textContent = "Wasm Error: " + e.message;
+      }
+    }
+
+    function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+    function fingerStates(lms) {
+      const size = Math.max(dist(lms[0], lms[9]), 1e-6);
+      const thumbOpen = dist(lms[4], lms[17]) > dist(lms[2], lms[17]) * 1.15 && dist(lms[4], lms[5]) > size * 0.42;
+      const tips = [8, 12, 16, 20], pips = [6, 10, 14, 18];
+      return [
+        thumbOpen ? 1 : 0,
+        ...tips.map((t, i) => (lms[t].y < lms[pips[i]].y - 0.02 ? 1 : 0))
+      ];
+    }
+
+    function playBeep(freq = 520) {
+      try {
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ac.createOscillator(), g = ac.createGain();
+        g.gain.value = volume / 200;
+        osc.frequency.value = freq;
+        osc.connect(g); g.connect(ac.destination);
+        osc.start(); osc.stop(ac.currentTime + 0.12);
+      } catch {}
+    }
+
+    function openSafeUrl(label, url) {
+      actionTxt.textContent = label;
+      actionLink.href = url;
+      actionLink.textContent = "Tap to open " + label;
+      actionLink.style.display = "block";
+      const w = window.open(url, "_blank");
+      if (w) actionLink.style.display = "none";
+    }
+
+    function fireLeft(id) {
+      const names = ["", "Thumbs Up", "Thumbs Down", "Index (Snapshot)", "Peace (Ping)", "3 Fingers", "Ring+Pinky", "Pinky (Reset)"];
+      gestureTxt.textContent = "L: " + (names[id] || id);
+      if (id === 1) { volume = Math.min(100, volume + 10); playBeep(660); actionTxt.textContent = "Volume +"; }
+      else if (id === 2) { volume = Math.max(0, volume - 10); playBeep(330); actionTxt.textContent = "Volume -"; }
+      else if (id === 3) {
+        const a = document.createElement("a");
+        a.download = "gesture_snap.png"; a.href = canvas.toDataURL("image/png"); a.click();
+        actionTxt.textContent = "Saved Snapshot";
+      }
+      else if (id === 4) { playBeep(520); actionTxt.textContent = "Audio Ping"; }
+      else if (id === 7) { volume = 60; actionTxt.textContent = "Volume Reset 60%"; }
+      volTxt.textContent = volume + "%";
+      volFill.style.width = volume + "%";
+    }
+
+    function fireRight(id) {
+      const map = {
+        1: ["Google", "https://www.google.com"],
+        3: ["WhatsApp Web", "https://web.whatsapp.com"],
+        4: ["YouTube", "https://www.youtube.com"],
+        5: ["Spotify", "https://open.spotify.com"],
+        6: ["Discord", "https://discord.com/app"],
+      };
+      if (map[id]) {
+        gestureTxt.textContent = "R: " + map[id][0];
+        openSafeUrl(map[id][0], map[id][1]);
+      }
+    }
+
+    function onResults(results) {
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const now = performance.now();
+      fpsPill.textContent = "FPS: " + Math.round(1000 / Math.max(now - lastT, 1));
+      lastT = now;
+
+      let left = null, right = null;
+      if (results.multiHandLandmarks && results.multiHandedness) {
+        results.multiHandLandmarks.forEach((lms, i) => {
+          const label = results.multiHandedness[i].label;
+          if (label === "Left") left = lms; else right = lms;
+          ctx.fillStyle = label === "Left" ? "#38bdf8" : "#22c55e";
+          for (const p of lms) {
+            ctx.beginPath();
+            ctx.arc(p.x * canvas.width, p.y * canvas.height, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      }
+      if (!wasm) return;
+
+      const lStates = left ? fingerStates(left) : null;
+      const isPalm = lStates && lStates.every(v => v === 1) ? 1 : 0;
+      wasm.observe_palm(isPalm, now, HOLD_MS);
+      const on = wasm.get_mode() === 1;
+      modePill.textContent = on ? "MODE: ON" : "MODE: OFF";
+      modePill.style.color = on ? "#4ade80" : "#f87171";
+
+      if (!on || isPalm) return;
+
+      if (left) {
+        const up = left[4].y < left[2].y ? 1 : 0;
+        const gid = wasm.classify_left(...lStates, up);
+        const fired = wasm.update_hold(0, gid, now, HOLD_MS);
+        if (fired > 0) fireLeft(fired);
+      } else { wasm.update_hold(0, 0, now, HOLD_MS); }
+
+      if (right) {
+        const rStates = fingerStates(right);
+        const gid = wasm.classify_right(...rStates);
+        const fired = wasm.update_hold(1, gid, now, HOLD_MS);
+        if (fired > 0) fireRight(fired);
+      } else { wasm.update_hold(1, 0, now, HOLD_MS); }
+    }
+
+    toggleBtn.onclick = () => {
+      if (!wasm) return;
+      const next = wasm.get_mode() === 1 ? 0 : 1;
+      wasm.set_mode(next);
+      modePill.textContent = next ? "MODE: ON" : "MODE: OFF";
+    };
+
+    document.getElementById("startBtn").onclick = async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+      hands.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.7, minTrackingConfidence: 0.6 });
+      hands.onResults(onResults);
+      async function loop() {
+        if (video.readyState >= 2) await hands.send({ image: video });
+        requestAnimationFrame(loop);
+      }
+      loop();
+    };
+
+    loadWasm();
+  </script>
+</body>
+</html>
