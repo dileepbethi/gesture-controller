@@ -1,4 +1,4 @@
-name: CI and Live Web Deploy
+﻿name: CI and Live Web Deploy
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
       - run: cargo build --manifest-path rust_engine/Cargo.toml --target wasm32-unknown-unknown --release
       - run: cp rust_engine/target/wasm32-unknown-unknown/release/gesture_engine.wasm web/gesture_engine.wasm
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: './web'
       - id: deployment
