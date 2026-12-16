@@ -1,6 +1,6 @@
 # Gesture-Based Windows Application Controller
 
-## Setup (Windows, Python 3.10+)
+## Setup (Windows, Python 3.10+) https://dileepbethi.github.io/gesture-controller/
 ```
 python -m venv venv
 venv\Scripts\activate
