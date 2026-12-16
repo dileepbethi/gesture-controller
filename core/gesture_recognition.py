@@ -56,7 +56,6 @@ def is_palm_toggle_pose(states) -> bool:
 def is_rotation_pose(states, landmarks=None) -> bool:
     if landmarks is None:
         return states == LEFT_ROTATION_POSE
-    # Index extended in any direction (up, sideways, down) while middle/ring/pinky stay curled
     index_ext = distance(landmarks[INDEX_TIP], landmarks[WRIST]) > distance(landmarks[INDEX_PIP], landmarks[WRIST]) * 1.15
     others_curled = all(
         distance(landmarks[tip], landmarks[WRIST]) < distance(landmarks[pip], landmarks[WRIST]) * 1.12
@@ -87,7 +86,6 @@ class HoldTracker:
             self._candidate = candidate_name
             self._since = now
             self._fired = False
-        self._seen = 0.0
             return None
 
         if self._fired:
@@ -112,7 +110,6 @@ class HoldTracker:
         self._candidate = None
         self._since = None
         self._fired = False
-        self._seen = 0.0
 
 
 class RotationTracker:
